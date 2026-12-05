@@ -13,3 +13,4 @@ COPY . /app/
 RUN rm -rf /app/static/assets /app/static/index.html
 COPY --from=web-builder /web/dist/ /app/static/
 RUN /app/env_x86_64/bin/python -m pip install --no-cache-dir anyio==4.14.2
+RUN chmod +x /app/start.sh /app/install.sh
