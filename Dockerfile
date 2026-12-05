@@ -1,4 +1,11 @@
-# 请别再加前端编译了，前端编译非常占用工作流时间 ,可以 编译后复制到static目录再提交pull request
+# 前端在构建时编译（fork 定制：web_ui 源码变更随镜像生效，不再依赖预提交的 static）
+FROM node:20.18.3-slim AS web-builder
+WORKDIR /web
+COPY web_ui/package.json web_ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web_ui/ ./
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM ghcr.io/rachelos/base-full:latest AS runtime
 
 ENV PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
@@ -16,6 +23,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends bash && rm -rf 
     && chmod +x /app/install.sh && /app/install.sh
 
 COPY . .
+# 用构建时编译的前端覆盖仓库内预提交的 static
+COPY --from=web-builder /web/dist/ /app/static/
 COPY config.example.yaml /app/config.yaml
 # 微信读书 Cookie 自动刷新：安装 Chromium 浏览器（与 webkit 共存）
 RUN VENV=$(ls -d /app/env_* | head -1) && \
