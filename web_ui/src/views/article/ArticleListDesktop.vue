@@ -106,7 +106,40 @@
                 <template #icon><icon-export /></template>
                 导出
               </a-button>
+              <a-button @click="openImportModal">
+                <template #icon><icon-import /></template>
+                导入
+              </a-button>
               <ExportModal ref="exportModal"  />
+              <a-modal v-model:visible="importModalVisible" title="按链接导入文章" :width="560"
+                :ok-loading="importSubmitting" ok-text="开始导入" @ok="submitImport" @cancel="importModalVisible = false">
+                <a-form layout="vertical">
+                  <a-form-item label="归属公众号">
+                    <a-select v-model="importMpId" placeholder="自动匹配文章所属公众号" allow-clear>
+                      <a-option v-for="mp in mpList" :key="mp.id" :value="mp.id">{{ mp.name }}</a-option>
+                    </a-select>
+                  </a-form-item>
+                  <a-form-item label="文章链接（每行一条）">
+                    <a-textarea v-model="importUrlsText" :auto-size="{ minRows: 4, maxRows: 8 }"
+                      placeholder="https://mp.weixin.qq.com/s/xxxx" />
+                  </a-form-item>
+                </a-form>
+                <a-alert type="info" show-icon style="margin-bottom: 12px;">
+                  导入文章标记为「手动采集」：定时补抓会跳过已导入文章且不以其为停止边界，原文被删除时本地正文默认保留。
+                </a-alert>
+                <a-list v-if="importResults.length" :bordered="true" size="small">
+                  <a-list-item v-for="(r, i) in importResults" :key="i">
+                    <a-space>
+                      <a-tag :color="r.status === 'imported' ? 'green' : r.status === 'duplicate' ? 'orange' : 'red'">
+                        {{ r.status === 'imported' ? '已导入' : r.status === 'duplicate' ? '已存在' : '失败' }}
+                      </a-tag>
+                      <span>{{ r.title || r.url }}</span>
+                      <span v-if="r.reason" style="color: var(--color-text-3);">{{ r.reason }}</span>
+                      <span v-if="r.warning" style="color: #ff7d00;">{{ r.warning }}</span>
+                    </a-space>
+                  </a-list-item>
+                </a-list>
+              </a-modal>
               <a-button @click="refresh" v-if="activeFeed?.id != '' && activeFeed?.id !== FEATURED_MP_ID">
                 <template #icon><icon-refresh /></template>
                 刷新
@@ -354,7 +387,7 @@ import { translatePage, setCurrentLanguage } from '@/utils/translate';
 import { ref, onMounted, h, nextTick, watch, computed, resolveComponent } from 'vue'
 import axios from 'axios'
 import { IconApps, IconAtt, IconDelete, IconEdit, IconEye, IconRefresh, IconScan, IconWeiboCircleFill, IconWifi, IconCode, IconCheck, IconClose, IconStop, IconPlayArrow, IconCopy, IconPlus, IconDown, IconExport, IconImport, IconShareExternal, IconStar, IconStarFill, IconLink, IconSettings } from '@arco-design/web-vue/es/icon'
-import { getArticles, deleteArticle as deleteArticleApi, ClearArticle, ClearDuplicateArticle, getArticleDetail, getRefreshArticleTaskStatus, refreshArticle as refreshArticleApi, toggleArticleFavoriteStatus, toggleArticleReadStatus, cleanOldArticles } from '@/api/article'
+import { getArticles, deleteArticle as deleteArticleApi, ClearArticle, ClearDuplicateArticle, getArticleDetail, getRefreshArticleTaskStatus, refreshArticle as refreshArticleApi, toggleArticleFavoriteStatus, toggleArticleReadStatus, cleanOldArticles, importArticlesByUrl } from '@/api/article'
 import { ExportOPML, ExportMPS, ImportMPS } from '@/api/export'
 import ExportModal from '@/components/ExportModal.vue'
 import { addFeaturedArticle, getFeaturedArticleTaskStatus, getSubscriptions, UpdateMps, toggleMpStatus as toggleMpStatusApi } from '@/api/subscription'
@@ -589,6 +622,7 @@ const columns = computed(() => {
         const title = record.title || ''
         const displayTitle = title.length > 30 ? title.slice(0, 30) + '...' : title
         const isRead = record.is_read === 1
+        const isManual = (() => { try { return JSON.parse(record.extinfo || '{}').source === 'manual_import' } catch { return false } })()
         return h('div', {
           style: {
             display: 'flex',
@@ -624,7 +658,8 @@ const columns = computed(() => {
               whiteSpace: 'nowrap',
               flex: 1
             }
-          }, displayTitle)
+          }, displayTitle),
+          ...(isManual ? [h('span', { style: { flexShrink: 0, fontSize: '11px', color: '#165dff', border: '1px solid #165dff', borderRadius: '3px', padding: '0 4px', lineHeight: '16px' } }, '手动')] : [])
         ])
       }
     },
@@ -1402,6 +1437,43 @@ const toggleMpStatus = async (mpId: string, newStatus: number) => {
   } catch (error) {
     console.error('更新公众号状态失败:', error);
     Message.error('更新公众号状态失败');
+  }
+}
+
+const importModalVisible = ref(false)
+const importSubmitting = ref(false)
+const importMpId = ref('')
+const importUrlsText = ref('')
+const importResults = ref<any[]>([])
+
+const openImportModal = () => {
+  importMpId.value = activeFeed.value?.id || ''
+  importResults.value = []
+  importModalVisible.value = true
+}
+
+const submitImport = async () => {
+  const urls = importUrlsText.value.split('\n').map(u => u.trim()).filter(Boolean)
+  if (!urls.length) {
+    Message.warning('请至少输入一条文章链接')
+    return
+  }
+  importSubmitting.value = true
+  try {
+    const res: any = await importArticlesByUrl(importMpId.value || '', urls)
+    importResults.value = res?.results || []
+    const imported = res?.imported || 0
+    if (imported > 0) {
+      Message.success(`成功导入 ${imported} 篇文章`)
+      fetchArticles()
+    } else {
+      Message.info('没有新导入的文章，请查看逐条结果')
+    }
+  } catch (error) {
+    console.error('导入文章失败:', error)
+    Message.error('导入失败，请稍后重试')
+  } finally {
+    importSubmitting.value = false
   }
 }
 

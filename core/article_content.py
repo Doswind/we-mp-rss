@@ -12,6 +12,66 @@ from core.process_timeout import (
 )
 
 
+def _parse_bool_setting(value, default=True):
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    text = str(value).strip().lower()
+    if text in {"true", "1", "yes", "on"}:
+        return True
+    if text in {"false", "0", "no", "off"}:
+        return False
+    return default
+
+
+def keep_deleted_content(session=None) -> bool:
+    """原文被公众号删除时是否保留本地正文（默认保留）。
+
+    优先读数据库配置 article.keep_deleted_content（配置管理页可改），
+    其次读 config.yaml / 环境变量 ARTICLE.KEEP_DELETED_CONTENT。
+    """
+    try:
+        from core.models.config_management import ConfigManagement
+
+        own_session = session is None
+        if own_session:
+            from core.db import DB
+
+            session = DB.get_session()
+        try:
+            row = (
+                session.query(ConfigManagement.config_value)
+                .filter(ConfigManagement.config_key == "article.keep_deleted_content")
+                .first()
+            )
+            if row is not None:
+                return _parse_bool_setting(row[0], True)
+        finally:
+            if own_session:
+                session.close()
+    except Exception:
+        pass
+    return _parse_bool_setting(cfg.get("article.keep_deleted_content", True), True)
+
+
+def article_extinfo(article) -> dict:
+    import json
+
+    raw = getattr(article, "extinfo", "") or ""
+    if isinstance(raw, dict):
+        return dict(raw)
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def is_manual_import(article) -> bool:
+    """文章是否为手动按链接导入（区别于自动采集）。"""
+    return article_extinfo(article).get("source") == "manual_import"
+
 def normalize_content_mode(mode: str | None = None) -> str:
     normalized = (mode or cfg.get("gather.content_mode", "web") or "web").strip().lower()
     if normalized not in {"web", "api"}:
@@ -218,6 +278,25 @@ def sync_article_content(
 
     try:
         if content == "DELETED":
+            if keep_deleted_content(session) and is_usable_article_content(
+                getattr(article, "content", "") or ""
+            ):
+                # 原文已删除但本地保留存档：不清正文、不改状态，仅记录标记
+                import json as _json
+                import time as _time
+
+                ext = article_extinfo(article)
+                ext["original_deleted"] = True
+                ext["original_deleted_at"] = int(_time.time())
+                article.extinfo = _json.dumps(ext, ensure_ascii=False)
+                article.status = DATA_STATUS.ACTIVE
+                article.has_content = 1
+                if hasattr(article, "fetch_started_at"):
+                    article.fetch_started_at = None
+                session.commit()
+                session.refresh(article)
+                print_info(f"article {article.id} original deleted via {mode}, local content kept")
+                return True, mode
             article.content = ""
             article.content_html = ""
             article.status = DATA_STATUS.DELETED

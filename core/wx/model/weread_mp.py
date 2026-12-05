@@ -283,29 +283,45 @@ class MpsWereadMP(MpsWeread):
             )
         return payload
 
-    def _is_article_gathered(self, mp_id: str, review_id: str) -> bool:
-        """判断 reviewId 是否已入库（跨会话增量，避免重复推送）。
+    def _gathered_kind(self, mp_id: str, review_id: str):
+        """判断 reviewId 的入库来源：None=未入库，"auto"=自动采集，"manual"=手动导入。
 
         Article.id 存储格式为 ``{mp_id}-{aid}`` 并去掉 ``MP_WXS_`` 前缀，
-        与 ``Db.add_article`` 的归一化规则保持一致。
+        与 ``Db.add_article`` 的归一化规则保持一致。按 ID 查不到时再按
+        原文链接兜底匹配（手动导入的文章链接与列表推导链接一致）。
         """
         if not mp_id or not review_id:
-            return False
+            return None
         from core.db import DB
         from core.models.article import Article
+        from core.article_content import is_manual_import
 
         session = DB.get_session()
         try:
             stored_id = f"{mp_id}-{review_id}".replace("MP_WXS_", "")
-            row = session.query(Article.id).filter(
+            row = session.query(Article).filter(
                 Article.mp_id == mp_id,
                 Article.id == stored_id,
             ).first()
-            return row is not None
+            if row is None:
+                book_id = str(mp_id).replace("MP_WXS_", "")
+                link = build_mp_link_from_review_id(review_id, book_id)
+                if link:
+                    row = session.query(Article).filter(
+                        Article.mp_id == mp_id,
+                        Article.url == link,
+                    ).first()
+            if row is None:
+                return None
+            return "manual" if is_manual_import(row) else "auto"
         except Exception:
-            return False
+            return None
         finally:
             session.close()
+
+    def _is_article_gathered(self, mp_id: str, review_id: str) -> bool:
+        """判断 reviewId 是否已入库（跨会话增量，避免重复推送）。"""
+        return self._gathered_kind(mp_id, review_id) is not None
 
     def _get_mp_content(self, review_id: str):
         try:
@@ -425,6 +441,7 @@ class MpsWereadMP(MpsWeread):
             else requested_pages
         )
         reached_gathered = not previous_update_time
+        reached_imported = False
         content_request_count = 0
         content_interval = self._get_content_interval()
         page_interval = self._get_page_interval()
@@ -441,8 +458,13 @@ class MpsWereadMP(MpsWeread):
                 if super().HasGathered(item["aid"]):
                     continue
                 publish_time = int(item.get("update_time") or item.get("create_time") or 0)
-                if self._is_article_gathered(Mps_id, item["aid"]):
+                gathered_kind = self._gathered_kind(Mps_id, item["aid"])
+                if gathered_kind == "auto":
                     reached_gathered = True
+                    continue
+                if gathered_kind == "manual":
+                    # 手动导入的文章只去重、不作为补抓停止边界，继续向更早翻页
+                    reached_imported = True
                     continue
                 item["mp_id"] = Mps_id
                 latest_publish_time = max(latest_publish_time, publish_time)
@@ -479,11 +501,13 @@ class MpsWereadMP(MpsWeread):
                 "content_incomplete",
                 f"{len(content_failures)} article bodies could not be fetched",
             )
-        if not reached_gathered:
+        if not reached_gathered and not reached_imported:
             raise WereadMPAPIError(
                 "backlog_incomplete",
                 f"catch-up did not reach any gathered article after {page_limit} pages",
             )
+        if reached_imported and not reached_gathered:
+            print_info(f"[{Mps_title}] 补抓到达手动导入文章，结束本轮补抓")
 
         print_info(f"[{Mps_title}] 增量补抓完成: 新增 {new_count} 篇")
         return latest_publish_time or previous_update_time

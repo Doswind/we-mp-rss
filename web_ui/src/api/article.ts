@@ -235,3 +235,11 @@ export const toggleArticleFavoriteStatus = (id: number | string, is_favorite: bo
   })
 }
 
+/**
+ * 按文章链接手动导入公众号文章
+ * @param mp_id 归属公众号ID（空则按文章所属公众号自动匹配）
+ * @param urls 文章链接列表
+ */
+export const importArticlesByUrl = (mp_id: string, urls: string[]) => {
+  return http.post('/wx/articles/import', { mp_id, urls })
+}

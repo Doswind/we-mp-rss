@@ -111,6 +111,46 @@ def _run_refresh_article_task(task_id: str, article_id: str):
 
 
     
+from pydantic import BaseModel
+from typing import List as _List
+
+
+class ArticleImportRequest(BaseModel):
+    mp_id: str = ""
+    urls: _List[str] = []
+
+
+@router.post("/import", summary="按链接导入公众号文章")
+def import_articles_by_url(
+    req: ArticleImportRequest,
+    current_user: dict = Depends(get_current_user_or_ak),
+):
+    """手动按文章链接导入：抓取正文入库，标记为手动采集。
+
+    导入文章与自动采集共用 ID 规则，定时补抓会跳过已导入文章；
+    补抓停止边界只认自动采集文章，导入不影响历史补齐。
+    """
+    from core.article_import import import_article_by_url
+
+    urls = [u.strip() for u in (req.urls or []) if u and u.strip()][:20]
+    if not urls:
+        return error_response(400, "请至少提供一条文章链接")
+    results = [import_article_by_url(u, req.mp_id or "") for u in urls]
+    imported = sum(1 for r in results if r["status"] == "imported")
+    if imported:
+        clear_cache_pattern("articles_list")
+        clear_cache_pattern("home_page")
+        clear_cache_pattern("tag_detail")
+    return success_response(
+        {
+            "results": results,
+            "imported": imported,
+            "duplicate": sum(1 for r in results if r["status"] == "duplicate"),
+            "failed": sum(1 for r in results if r["status"] == "failed"),
+        },
+        message=f"导入完成：成功 {imported} 篇",
+    )
+
 @router.delete("/clean", summary="清理无效文章(MP_ID不存在于Feeds表中的文章)")
 async def clean_orphan_articles(
     current_user: dict = Depends(get_current_user_or_ak)

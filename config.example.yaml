@@ -120,6 +120,8 @@ cache:
 article:
   #是否真实删除文章，默认False，如果为True，则会删除数据库中的记录
   true_delete: ${ARTICLE.TRUE_DELETE:-False}
+  #原文被公众号删除时是否保留本地正文，默认True（保留本地存档，不清空正文）；配置管理页的同名配置项优先
+  keep_deleted_content: ${ARTICLE.KEEP_DELETED_CONTENT:-True}
 
 gather:
   #是否采集内容  默认False
