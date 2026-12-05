@@ -1,5 +1,5 @@
 # 前端在构建时编译（fork 定制：web_ui 源码变更随镜像生效，不再依赖预提交的 static）
-FROM node:24-slim AS web-builder
+FROM --platform=$BUILDPLATFORM node:24-slim AS web-builder
 WORKDIR /web
 COPY web_ui/package.json web_ui/package-lock.json ./
 RUN npm ci --no-audit --no-fund
