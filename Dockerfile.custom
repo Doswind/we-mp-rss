@@ -1,0 +1,15 @@
+# Custom overlay build: official Aug-2026 image (venv + browsers preinstalled)
+# + current fork code + rebuilt frontend. Avoids reinstalling apt/pip/playwright.
+FROM --platform=$BUILDPLATFORM node:24-slim AS web-builder
+WORKDIR /web
+COPY web_ui/package.json web_ui/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web_ui/ ./
+RUN npm run build
+
+FROM --platform=linux/amd64 docker.io/rachelos/we-mp-rss@sha256:357d6c59abf0e448cd07f8f3cd5ce81b711b3c78b154be9815a80b5658d8995e
+WORKDIR /app
+COPY . /app/
+RUN rm -rf /app/static/assets /app/static/index.html
+COPY --from=web-builder /web/dist/ /app/static/
+RUN /app/env_x86_64/bin/python -m pip install --no-cache-dir anyio==4.14.2
