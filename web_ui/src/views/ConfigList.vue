@@ -4,7 +4,8 @@ import {
   listConfigs, 
   createConfig, 
   updateConfig, 
-  deleteConfig 
+  deleteConfig,
+  getConfig
 } from '@/api/configManagement'
 import type { ConfigManagement } from '@/types/configManagement'
 import { Modal } from '@arco-design/web-vue'
@@ -33,6 +34,38 @@ const form = reactive({
   config_value: '',
   description: ''
 })
+
+const KEEP_DELETED_KEY = 'article.keep_deleted_content'
+const keepDeletedContent = ref(true)
+const keepDeletedLoading = ref(false)
+
+const loadKeepDeleted = async () => {
+  try {
+    const res: any = await getConfig(KEEP_DELETED_KEY)
+    const v = String(res?.config_value ?? 'true').toLowerCase()
+    keepDeletedContent.value = !['false', '0', 'no', 'off'].includes(v)
+  } catch {
+    keepDeletedContent.value = true
+  }
+}
+
+const toggleKeepDeleted = async (val: boolean) => {
+  keepDeletedLoading.value = true
+  try {
+    const payload = { config_key: KEEP_DELETED_KEY, config_value: val ? 'true' : 'false', description: '原文被公众号删除时保留本地正文' }
+    try {
+      await updateConfig(KEEP_DELETED_KEY, payload)
+    } catch {
+      await createConfig(payload)
+    }
+    keepDeletedContent.value = val
+    fetchConfigs()
+  } catch (err) {
+    keepDeletedContent.value = !val
+  } finally {
+    keepDeletedLoading.value = false
+  }
+}
 
 const fetchConfigs = async () => {
   try {
@@ -102,11 +135,19 @@ const handlePageChange = (page: number) => {
 
 onMounted(() => {
   fetchConfigs()
+  loadKeepDeleted()
 })
 </script>
 
 <template>
   <div class="config-management">
+    <a-card title="文章设置" :bordered="false" style="margin-bottom: 16px;">
+      <a-space>
+        <span>原文被公众号删除时保留本地正文</span>
+        <a-switch :model-value="keepDeletedContent" :loading="keepDeletedLoading" @change="toggleKeepDeleted" />
+        <span style="color: var(--color-text-3); font-size: 12px;">开启（默认）：原文删除后本地存档保留可读；关闭：原文删除时清空本地正文并标记已删除</span>
+      </a-space>
+    </a-card>
     <a-card title="配置" :bordered="false">
       <a-space direction="vertical" fill>
         <a-alert v-if="error" type="error" show-icon>{{ error }}</a-alert>
