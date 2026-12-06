@@ -7,6 +7,7 @@
            :show-back="false">
           <template #extra>
             <a-space>
+              <a-button v-if="activeFeed?.id?.startsWith('MP_WXS_')" @click="historyModalVisible = true">采集历史</a-button>
               <a-button type="primary" @click="showMpList">
                 <template #icon><icon-eye /></template>
                 阅读
@@ -94,6 +95,21 @@
     </a-layout>
   </a-spin>
 
+  <a-modal v-model:visible="historyModalVisible" title="采集历史文章" :width="360"
+    :ok-loading="historySubmitting" ok-text="开始采集" @ok="submitHistoryCollect" @cancel="historyModalVisible = false">
+    <a-form layout="vertical">
+      <a-form-item label="最多新增篇数">
+        <a-select v-model="historyLimit">
+          <a-option :value="10">10 篇</a-option>
+          <a-option :value="20">20 篇</a-option>
+          <a-option :value="50">50 篇</a-option>
+        </a-select>
+      </a-form-item>
+    </a-form>
+    <a-alert type="info" show-icon>
+      从最新文章开始向更早翻页，采集尚未入库的历史文章（含正文），已入库的自动跳过。
+    </a-alert>
+  </a-modal>
   <a-drawer v-model:visible="mpListVisible" title="选择公众号" @ok="handleMpSelect" @cancel="mpListVisible = false" placement="left" width="99%">
     <div style="margin-bottom: 12px; padding: 0 8px;">
       <a-input-search v-model="mpSearchText" placeholder="搜索公众号" @search="handleMpSearch" @keyup.enter="handleMpSearch" allow-clear style="margin-bottom: 8px;" />
@@ -185,6 +201,7 @@ import { ref, onMounted, computed, watch } from 'vue'
 import { IconCheck, IconClose, IconStop, IconPlayArrow, IconCopy, IconStar, IconStarFill } from '@arco-design/web-vue/es/icon'
 import { getArticles, getArticleDetail,getPrevArticle,getNextArticle,toggleArticleReadStatus,toggleArticleFavoriteStatus } from '@/api/article'
 import { getSubscriptions, toggleMpStatus as toggleMpStatusApi } from '@/api/subscription'
+import { collectWereadNotes } from '@/api/weread'
 import { Message } from '@arco-design/web-vue'
 import { ProxyImage } from '@/utils/constants'
 const articles = ref([])
@@ -216,6 +233,38 @@ const pagination = ref({
   pageSizeOptions: [10]
 })
 
+
+const historyModalVisible = ref(false)
+const historySubmitting = ref(false)
+const historyLimit = ref(20)
+
+const submitHistoryCollect = async () => {
+  const mpId = activeFeed.value?.id || ''
+  if (!mpId.startsWith('MP_WXS_')) {
+    Message.warning('请先选择一个公众号')
+    return
+  }
+  historySubmitting.value = true
+  try {
+    const res: any = await collectWereadNotes({
+      mp_id: mpId,
+      mp_name: activeFeed.value?.name || '',
+      faker_id: mpId,
+      history: true,
+      history_limit: historyLimit.value,
+      max_page: 10,
+      gather_content: true,
+    })
+    Message.success(`历史采集完成，新增 ${res?.collected ?? 0} 篇文章`)
+    historyModalVisible.value = false
+    fetchArticles()
+  } catch (error: any) {
+    console.error('采集历史文章失败:', error)
+    Message.error(error?.message || '采集历史失败，请稍后重试')
+  } finally {
+    historySubmitting.value = false
+  }
+}
 const activeFeed = ref({
   id: "",
   name: "全部",
