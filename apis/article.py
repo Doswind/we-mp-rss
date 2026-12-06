@@ -132,7 +132,7 @@ def import_articles_by_url(
     """
     from core.article_import import import_article_by_url
 
-    urls = [u.strip() for u in (req.urls or []) if u and u.strip()][:20]
+    urls = [u.strip() for u in (req.urls or []) if u and u.strip()][:50]
     if not urls:
         return error_response(400, "请至少提供一条文章链接")
     results = [import_article_by_url(u, req.mp_id or "") for u in urls]
@@ -257,7 +257,7 @@ async def clean_old_articles(
         
         # 预览信息
         preview = []
-        for article in articles_to_delete[:20]:  # 最多显示20条预览
+        for article in articles_to_delete[:50]:  # 最多显示20条预览
             try:
                 if article.publish_time:
                     # 处理毫秒级时间戳
