@@ -38,6 +38,8 @@ class WereadCollectRequest(BaseModel):
     faker_id: Optional[str] = ""  # 书籍 bookId，为空则采集全部书架
     max_page: int = 1
     gather_content: bool = True
+    history: bool = False  # 历史模式：忽略增量停止边界，翻页采集更早的文章
+    history_limit: int = 20  # 历史模式下最多新增篇数
 
 
 class WereadMPTestRequest(BaseModel):
@@ -482,9 +484,11 @@ async def collect_weread_notes(
             Mps_id=mp_id,
             Mps_title=req.mp_name or faker_id or "微信读书",
             CallBack=save_callback,
-            MaxPage=1,
+            MaxPage=max(int(req.max_page or 1), 10) if req.history else int(req.max_page or 1),
             interval=3,
             Gather_Content=req.gather_content,
+            HistoryMode=bool(req.history),
+            HistoryLimit=max(1, min(int(req.history_limit or 20), 100)),
         )
     except WereadMPAPIError as exc:
         return error_response(400, f"采集失败: {exc}", {

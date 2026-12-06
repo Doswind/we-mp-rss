@@ -48,6 +48,8 @@ export async function collectWereadNotes(params: {
     faker_id?: string
     max_page?: number
     gather_content?: boolean
+    history?: boolean
+    history_limit?: number
 }) {
     return http.post('/wx/weread/collect', params)
 }

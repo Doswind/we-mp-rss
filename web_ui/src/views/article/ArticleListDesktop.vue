@@ -110,6 +110,25 @@
                 <template #icon><icon-import /></template>
                 导入
               </a-button>
+              <a-button v-if="activeFeed?.id?.startsWith('MP_WXS_')" @click="historyModalVisible = true">
+                <template #icon><icon-refresh /></template>
+                采集历史
+              </a-button>
+              <a-modal v-model:visible="historyModalVisible" title="采集历史文章" :width="480"
+                :ok-loading="historySubmitting" ok-text="开始采集" @ok="submitHistoryCollect" @cancel="historyModalVisible = false">
+                <a-form layout="vertical">
+                  <a-form-item label="最多新增篇数">
+                    <a-select v-model="historyLimit">
+                      <a-option :value="10">10 篇</a-option>
+                      <a-option :value="20">20 篇</a-option>
+                      <a-option :value="50">50 篇</a-option>
+                    </a-select>
+                  </a-form-item>
+                </a-form>
+                <a-alert type="info" show-icon>
+                  从最新文章开始向更早翻页，采集尚未入库的历史文章（含正文），已入库的自动跳过。翻页与正文请求带间隔，避免触发微信读书流控。
+                </a-alert>
+              </a-modal>
               <ExportModal ref="exportModal"  />
               <a-modal v-model:visible="importModalVisible" title="按链接导入文章" :width="560"
                 :ok-loading="importSubmitting" ok-text="开始导入" @ok="submitImport" @cancel="importModalVisible = false">
@@ -391,6 +410,7 @@ import { getArticles, deleteArticle as deleteArticleApi, ClearArticle, ClearDupl
 import { ExportOPML, ExportMPS, ImportMPS } from '@/api/export'
 import ExportModal from '@/components/ExportModal.vue'
 import { addFeaturedArticle, getFeaturedArticleTaskStatus, getSubscriptions, UpdateMps, toggleMpStatus as toggleMpStatusApi } from '@/api/subscription'
+import { collectWereadNotes } from '@/api/weread'
 import { inject } from 'vue'
 import { Message, Modal } from '@arco-design/web-vue'
 import { formatDateTime, formatTimestamp } from '@/utils/date'
@@ -1474,6 +1494,39 @@ const submitImport = async () => {
     Message.error('导入失败，请稍后重试')
   } finally {
     importSubmitting.value = false
+  }
+}
+
+const historyModalVisible = ref(false)
+const historySubmitting = ref(false)
+const historyLimit = ref(20)
+
+const submitHistoryCollect = async () => {
+  const mpId = activeFeed.value?.id || ''
+  if (!mpId.startsWith('MP_WXS_')) {
+    Message.warning('请先选择一个公众号')
+    return
+  }
+  historySubmitting.value = true
+  try {
+    const res: any = await collectWereadNotes({
+      mp_id: mpId,
+      mp_name: activeFeed.value?.name || '',
+      faker_id: mpId,
+      history: true,
+      history_limit: historyLimit.value,
+      max_page: 10,
+      gather_content: true,
+    })
+    const collected = res?.collected ?? 0
+    Message.success(`历史采集完成，新增 ${collected} 篇文章`)
+    historyModalVisible.value = false
+    fetchArticles()
+  } catch (error: any) {
+    console.error('采集历史文章失败:', error)
+    Message.error(error?.message || '采集历史失败，请稍后重试')
+  } finally {
+    historySubmitting.value = false
   }
 }
 

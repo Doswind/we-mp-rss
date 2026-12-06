@@ -412,6 +412,8 @@ class MpsWereadMP(MpsWeread):
         MaxPage: int,
         CallBack=None,
         Item_Over_CallBack=None,
+        history_mode: bool = False,
+        history_limit: int = 0,
     ) -> int:
         """增量补抓：翻页扫描文章列表，采集所有尚未入库的文章。
 
@@ -435,11 +437,15 @@ class MpsWereadMP(MpsWeread):
         content_failures = []
         previous_update_time = self._get_feed_update_time(Mps_id)
         requested_pages = end_page - start_page
-        page_limit = (
-            self._get_catchup_page_limit(requested_pages)
-            if previous_update_time
-            else requested_pages
-        )
+        if history_mode:
+            # 历史模式：按调用方给定的页数翻页，不受增量补抓的页数下限影响
+            page_limit = max(requested_pages, 1)
+        else:
+            page_limit = (
+                self._get_catchup_page_limit(requested_pages)
+                if previous_update_time
+                else requested_pages
+            )
         reached_gathered = not previous_update_time
         reached_imported = False
         content_request_count = 0
@@ -493,6 +499,11 @@ class MpsWereadMP(MpsWeread):
                 break
             # WeRead defines offset in top-level review groups, not subReviews.
             offset += group_count
+            if history_mode:
+                # 历史模式：不以已入库文章为停止边界，翻到页数上限或新增达到目标篇数为止
+                if history_limit and new_count >= history_limit:
+                    break
+                continue
             if previous_update_time and reached_gathered:
                 break
 
@@ -501,7 +512,7 @@ class MpsWereadMP(MpsWeread):
                 "content_incomplete",
                 f"{len(content_failures)} article bodies could not be fetched",
             )
-        if not reached_gathered and not reached_imported:
+        if not history_mode and not reached_gathered and not reached_imported:
             raise WereadMPAPIError(
                 "backlog_incomplete",
                 f"catch-up did not reach any gathered article after {page_limit} pages",
@@ -524,6 +535,8 @@ class MpsWereadMP(MpsWeread):
         Gather_Content=False,
         Item_Over_CallBack=None,
         Over_CallBack=None,
+        HistoryMode=False,
+        HistoryLimit=0,
     ):
         """Collect one existing WeChat feed without changing its RSS identity.
 
@@ -580,9 +593,11 @@ class MpsWereadMP(MpsWeread):
                     MaxPage,
                     CallBack=CallBack,
                     Item_Over_CallBack=Item_Over_CallBack,
+                    history_mode=bool(HistoryMode),
+                    history_limit=int(HistoryLimit or 0),
                 )
             except WereadMPAPIError as exc:
-                if self.response_valid:
+                if self.response_valid or HistoryMode:
                     # 列表接口本身可用（已成功翻页），属于正文缺失或补抓不完整
                     # 等真实错误，直接上抛，下次任务重试。
                     raise
